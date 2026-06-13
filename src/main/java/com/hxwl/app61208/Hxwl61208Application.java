@@ -86,6 +86,66 @@ public class Hxwl61208Application {
         }
     }
 
+    @RestController
+    static class ArchiveBoxController {
+        private final JdbcTemplate jdbc;
+
+        ArchiveBoxController(JdbcTemplate jdbc) {
+            this.jdbc = jdbc;
+            this.jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS archive_boxes (
+                    id IDENTITY PRIMARY KEY,
+                    box_code VARCHAR(120) NOT NULL,
+                    family_name VARCHAR(120) NOT NULL,
+                    location VARCHAR(200) NOT NULL,
+                    description VARCHAR(500) DEFAULT ''
+                )
+                """);
+        }
+
+        @PostMapping("/archive-boxes")
+        Map<String, Object> create(@RequestBody ArchiveBoxCreate body) {
+            jdbc.update(
+                """
+                INSERT INTO archive_boxes
+                (box_code, family_name, location, description)
+                VALUES (?, ?, ?, ?)
+                """,
+                body.boxCode(), body.familyName(), body.location(), body.description()
+            );
+            Map<String, Object> box = jdbc.queryForMap("SELECT * FROM archive_boxes ORDER BY id DESC LIMIT 1");
+            int count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM archives WHERE box_location = ?",
+                Integer.class,
+                box.get("box_code")
+            );
+            box.put("archive_count", count);
+            return box;
+        }
+
+        @GetMapping("/archive-boxes")
+        List<Map<String, Object>> list(
+                @RequestParam(required = false) String familyName,
+                @RequestParam(required = false) String location) {
+            StringBuilder sql = new StringBuilder(
+                "SELECT b.*, (SELECT COUNT(*) FROM archives a WHERE a.box_location = b.box_code) AS archive_count " +
+                "FROM archive_boxes b WHERE 1=1"
+            );
+            java.util.ArrayList<Object> params = new java.util.ArrayList<>();
+            if (familyName != null && !familyName.isEmpty()) {
+                sql.append(" AND b.family_name = ?");
+                params.add(familyName);
+            }
+            if (location != null && !location.isEmpty()) {
+                sql.append(" AND b.location LIKE ?");
+                params.add("%" + location + "%");
+            }
+            sql.append(" ORDER BY b.family_name, b.box_code, b.id");
+            return jdbc.queryForList(sql.toString(), params.toArray());
+        }
+    }
+
     record ArchiveCreate(String familyName, String personName, Integer birthYear, String relationNote, String boxLocation, String scanUrl) {}
     record VerifiedUpdate(boolean verified) {}
+    record ArchiveBoxCreate(String boxCode, String familyName, String location, String description) {}
 }
